@@ -698,7 +698,7 @@ def execute_oneclick(msg,category,url):
     return 'unsubscribe_requested'
 
 
-def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500):
+def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500, kind='promotions'):
     """Clear *unread*, older Gmail Promotions, including archived messages.
 
     Gmail category totals measure unread mail across the mailbox, not just
@@ -706,6 +706,11 @@ def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500):
     30 days. If still in Inbox, also archive and label them. No Trash,
     deletion, unsubscribe or mass changes to Updates.
     """
+    if kind not in ('promotions','updates'):
+        raise ValueError('Unexpected historical Gmail category')
+    target='EO Promotions' if kind=='promotions' else 'EO Low Priority'
+    age_days=30 if kind=='promotions' else 90
+    provider_category='CATEGORY_'+kind.upper()
     token=BASE/'gmail_token.json'
     if not token.exists():
         return {}
@@ -729,10 +734,10 @@ def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500):
     if call('GET','/profile').get('emailAddress','').lower()!=config['gmail_email'].lower():
         raise RuntimeError('Gmail account mismatch; historical cleanup blocked')
     labels={entry['name']:entry['id'] for entry in call('GET','/labels').get('labels',[])}
-    query='category:promotions is:unread older_than:30d'
+    query=f'category:{kind} is:unread older_than:{age_days}d'
     page_size=min(500,max(1,max_per_run))
     # Do not get stuck indefinitely on a page of protected messages.
-    index=max(0,int(read_json(BASE/'backlog_progress.json',{}).get('gmail_old_promotions',0)))
+    index=max(0,int(read_json(BASE/'backlog_progress.json',{}) .get('gmail_old_'+kind,0)))
     response=None
     token_page=None
     for step in range(index+1):
@@ -758,7 +763,7 @@ def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500):
         msgid=entry['id']
         datum=call('GET','/messages/'+msgid,params={'format':'metadata','metadataHeaders':wanted})
         ids=set(datum.get('labelIds',[]))
-        if ('UNREAD' not in ids or 'CATEGORY_PROMOTIONS' not in ids
+        if ('UNREAD' not in ids or provider_category not in ids
             or 'STARRED' in ids or 'TRASH' in ids or 'SPAM' in ids
             or 'DRAFT' in ids):
             protected+=1
@@ -769,21 +774,31 @@ def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500):
         candidate={'id':msgid,'sender':decoded(headers.get('from')),
                    'subject':decoded(headers.get('subject')),
                    'flags':flags(headers),'gmail_labels':list(ids),
-                   'raw_headers':headers,'age_days':30}
+                   'raw_headers':headers,'age_days':age_days}
         category,*_=classify(candidate,prefs)
-        if proposed_operation(candidate,category,'safe',policy,opts)!=('move','EO Promotions'):
+        if kind=='promotions':
+            eligible=(proposed_operation(candidate,category,'safe',policy,opts)
+                      ==('move','EO Promotions'))
+        else:
+            # Updates include bills, security and account changes. Only
+            # routinely low-priority activity may be marked as read.
+            upstream=upstream_classification(candidate)
+            eligible=(category=='Low Priority'
+                      and not (upstream and upstream.protected)
+                      and not any(unicodedata.category(c)=='Cf' for c in candidate['subject']))
+        if not eligible:
             protected+=1
             continue
         (inbox_ids if 'INBOX' in ids else archived_ids).append(msgid)
 
-    if inbox_ids and 'EO Promotions' not in labels:
-        created=call('POST','/labels',json={'name':'EO Promotions','labelListVisibility':'labelShow','messageListVisibility':'show','type':'user'})
-        labels['EO Promotions']=created['id']
+    if inbox_ids and target not in labels:
+        created=call('POST','/labels',json={'name':target,'labelListVisibility':'labelShow','messageListVisibility':'show','type':'user'})
+        labels[target]=created['id']
     # Gmail batchModify supports up to 1000 messages. Each request has one
     # uniform label operation; keep two distinct groups.
     if inbox_ids:
         call('POST','/messages/batchModify',json={
-            'ids':inbox_ids,'addLabelIds':[labels['EO Promotions']],
+            'ids':inbox_ids,'addLabelIds':[labels[target]],
             'removeLabelIds':['INBOX','UNREAD']})
     if archived_ids:
         call('POST','/messages/batchModify',json={
@@ -793,9 +808,9 @@ def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500):
     # Any changed result makes page offsets unstable; restart from the first
     # page, whose size has now shrunk. Rotate only past protected-only pages.
     next_page=(0 if marked else (index+1 if response.get('nextPageToken') else 0))
-    save_backlog_progress('gmail_old_promotions',next_page)
-    LOG.info('Gmail historic Promotions cleanup: examined=%d archived_from_inbox=%d marked_read=%d protected=%d next_page=%d',
-             len(entries),moved,marked,protected,next_page)
+    save_backlog_progress('gmail_old_'+kind,next_page)
+    LOG.info('Gmail historic %s cleanup: examined=%d archived_from_inbox=%d marked_read=%d protected=%d next_page=%d',
+             kind.capitalize(),len(entries),moved,marked,protected,next_page)
     # The batch API confirms the request but not each individual message's
     # final labels. Audit the batch-level success separately from single moves.
     return {'examined':len(entries),'archived':moved,'marked_read':marked,
@@ -1035,7 +1050,8 @@ def once():
                 write_reports(account,messages,prefs,preview_policy,outcomes)
             if account=='gmail' and mode=='safe' and opts.get('enable_actions',False):
                 try:
-                    gmail_historical_cleanup(config,prefs,policy,opts)
+                    gmail_historical_cleanup(config,prefs,policy,opts,max_per_run=500,kind='promotions')
+                    gmail_historical_cleanup(config,prefs,policy,opts,max_per_run=200,kind='updates')
                 except Exception as exc:
                     LOG.error('Gmail historical cleanup failed safely (%s)',type(exc).__name__)
         except Exception as ex:
