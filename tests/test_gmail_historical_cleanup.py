@@ -126,6 +126,46 @@ class HistoricalGmailTests(unittest.TestCase):
         self.assertEqual(result["protected"],1)
         self.assertEqual(len(fake.batch_operations()),2)
 
+    def test_old_low_priority_update_can_be_archived_and_marked_read(self):
+        fake=FakeGmail({
+            "daily":(["INBOX","UNREAD","CATEGORY_UPDATES"],"Weekly stats")
+        })
+        class Cred:
+            valid=True
+            scopes=[organiser.GMAIL_MODIFY_SCOPE]
+            token="fake"
+        with patch.object(organiser.Credentials,"from_authorized_user_file",return_value=Cred()),patch.object(
+            organiser.requests,"Session",return_value=fake):
+            result=organiser.gmail_historical_cleanup(
+                {"gmail_email":"me@example.com"},self.prefs,{},self.opts,
+                max_per_run=200,kind="updates")
+        self.assertEqual(result["archived"],1)
+        self.assertEqual(fake.batch_operations(),[{
+            "ids":["daily"],"addLabelIds":["Label_EO"],
+            "removeLabelIds":["INBOX","UNREAD"]
+        }])
+        get_queries=[kw["params"] for method,url,kw in fake.requests
+                     if method=="GET" and url.endswith("/messages")]
+        self.assertEqual(get_queries[0]["q"],"category:updates is:unread older_than:90d")
+
+    def test_update_with_account_notice_cannot_be_marked_read(self):
+        fake=FakeGmail({
+            "account":(["INBOX","UNREAD","CATEGORY_UPDATES"],"Security alert on your account"),
+            "invoice":(["INBOX","UNREAD","CATEGORY_UPDATES"],"Invoice payment reminder")
+        })
+        class Cred:
+            valid=True
+            scopes=[organiser.GMAIL_MODIFY_SCOPE]
+            token="fake"
+        with patch.object(organiser.Credentials,"from_authorized_user_file",return_value=Cred()),patch.object(
+            organiser.requests,"Session",return_value=fake):
+            result=organiser.gmail_historical_cleanup(
+                {"gmail_email":"me@example.com"},self.prefs,{},self.opts,
+                max_per_run=200,kind="updates")
+        self.assertEqual(result["marked_read"],0)
+        self.assertEqual(result["protected"],2)
+        self.assertFalse(fake.batch_operations())
+
     def test_does_not_change_sender_preferences_or_options(self):
         fake,result=self.run_clean({})
         self.assertEqual(result["marked_read"],0)
