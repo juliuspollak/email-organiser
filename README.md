@@ -10,6 +10,9 @@ Self-hosted Home Assistant OS app for **personal Gmail and Yahoo** accounts. Run
 - Combines provider labels, independent header-based classifier signals, and conservative sender/subject patterns. Unknown or protected mail remains in Inbox.
 - Never automatically deletes or unsubscribes. Filing uses Gmail label updates or Yahoo IMAP MOVE, with an audit log.
 - Rotates through old Inbox pages over successive scans, with up to 500 messages inspected and 50 approved folder moves per account per run, every 15 minutes.
+- **Historical Gmail cleanup:** scans unread messages in Gmail's Promotions category older than 30 days across the entire mailbox, not just Inbox. Verifies each message's category and safety rules, files those still in Inbox into EO Promotions, and marks qualifying old promotions read in batches of up to 500 per scan. Unread Gmail category counts can finally decline; messages are retained.
+- **Gmail Updates:** scans up to 200 unread Updates older than 90 days per cycle, filing/marking read only those our classifier independently identifies as low-priority notifications. Keeps invoices, password/security, finance, purchase issues and uncertain Updates untouched.
+
 - Leaves all credentials and personal reports in the persistent Home Assistant app config directory; these must never enter Git.
 
 ## What is *not* guaranteed
