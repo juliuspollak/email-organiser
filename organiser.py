@@ -699,12 +699,12 @@ def execute_oneclick(msg,category,url):
 
 
 def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500, kind='promotions'):
-    """Clear *unread*, older Gmail Promotions, including archived messages.
+    """Reduce unread historic Gmail Promotions and low-priority Updates.
 
-    Gmail category totals measure unread mail across the mailbox, not just
-    Inbox. We remove UNREAD from verified low-risk promotions older than
-    30 days. If still in Inbox, also archive and label them. No Trash,
-    deletion, unsubscribe or mass changes to Updates.
+    Promotions older than 30 days are eligible after safety screening.
+    Updates older than 90 days are eligible only when clearly low priority.
+    Archived unread mail is marked read; Inbox mail is filed and marked read.
+    No message is deleted, trashed or unsubscribed.
     """
     if kind not in ('promotions','updates'):
         raise ValueError('Unexpected historical Gmail category')
@@ -737,7 +737,7 @@ def gmail_historical_cleanup(config, prefs, policy, opts, max_per_run=500, kind=
     query=f'category:{kind} is:unread older_than:{age_days}d'
     page_size=min(500,max(1,max_per_run))
     # Do not get stuck indefinitely on a page of protected messages.
-    index=max(0,int(read_json(BASE/'backlog_progress.json',{}) .get('gmail_old_'+kind,0)))
+    index=max(0,int(read_json(BASE/'backlog_progress.json',{}).get('gmail_old_'+kind,0)))
     response=None
     token_page=None
     for step in range(index+1):
