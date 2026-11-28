@@ -34,7 +34,8 @@ class FakeGmail:
         if method=="GET" and path=="/profile":
             return Response({"emailAddress":"me@example.com"})
         if method=="GET" and path=="/labels":
-            return Response({"labels":[{"name":"EO Promotions","id":"Label_EO"}]})
+            return Response({"labels":[{"name":"EO Promotions","id":"Label_EO"},
+                                       {"name":"EO Low Priority","id":"Label_Low"}]})
         if method=="GET" and path=="/messages":
             return Response({"messages":[{"id":key} for key in self.rows],
                              **({"nextPageToken":"page_2"} if self.query_has_more else {})})
@@ -141,7 +142,7 @@ class HistoricalGmailTests(unittest.TestCase):
                 max_per_run=200,kind="updates")
         self.assertEqual(result["archived"],1)
         self.assertEqual(fake.batch_operations(),[{
-            "ids":["daily"],"addLabelIds":["Label_EO"],
+            "ids":["daily"],"addLabelIds":["Label_Low"],
             "removeLabelIds":["INBOX","UNREAD"]
         }])
         get_queries=[kw["params"] for method,url,kw in fake.requests
